@@ -1,0 +1,129 @@
+// UNIFOOD · FCAM — Prisma schema
+// Server-side data model. All secrets are hashed before storage.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ===== Users & auth =====
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  // Never store plaintext passwords. `passwordHash` holds a scrypt-derived
+  // hash in the form `${saltHex}:${hashHex}`, produced by lib/password.ts.
+  passwordHash String
+  // Role-based access control. CLIENTE = student/customer,
+  // VENDEDOR = store operator, ADMIN = full access including backups.
+  role         String   @default("CLIENTE")
+  // For VENDEDOR users only: which store they manage.
+  storeId      String?
+  // Optional profile data the user can edit themselves.
+  controlNumber String? // N.º de control FCAM
+  faculty      String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  orders       Order[]
+  store        Store?   @relation(fields: [storeId], references: [id])
+  backupLogs   BackupLog[]
+
+  @@index([storeId])
+}
+
+// ===== Catalog =====
+
+model Store {
+  id          String   @id @default(cuid())
+  name        String
+  description String
+  emoji       String
+  color       String
+  horario     String
+  prepTime    String
+  isOpen      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  products    Product[]
+  orders      Order[]
+  vendors     User[]
+}
+
+model Product {
+  id        String  @id @default(cuid())
+  storeId   String
+  name      String
+  desc      String
+  emoji     String
+  color     String
+  price     Int     // MXN, integer (cents avoided for simplicity in demo)
+  category  String
+  popular   Boolean @default(false)
+  // false = el vendedor lo oculta del menú (no se borra para conservar historial).
+  available Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  store     Store   @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  orderItems OrderItem[]
+
+  @@index([storeId])
+  @@index([category])
+}
+
+// ===== Orders =====
+
+model Order {
+  id        String   @id @default(cuid())
+  // userId is what enforces "cada usuario ve lo suyo".
+  userId    String
+  storeId   String
+  // 0=pendiente, 1=aceptado, 2=en preparación, 3=listo, 4=cancelado
+  status    Int      @default(0)
+  total     Int
+  notes     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  store     Store      @relation(fields: [storeId], references: [id])
+  items     OrderItem[]
+
+  @@index([userId])
+  @@index([storeId])
+}
+
+model OrderItem {
+  id        String @id @default(cuid())
+  orderId   String
+  productId String
+  name      String // snapshot of product name at order time
+  emoji     String
+  price     Int
+  quantity  Int
+
+  order     Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product   Product @relation(fields: [productId], references: [id])
+
+  @@index([orderId])
+}
+
+// ===== Backups =====
+
+model BackupLog {
+  id        String   @id @default(cuid())
+  filename  String
+  sizeBytes Int
+  // Who triggered the backup — used for audit trail.
+  triggeredBy String
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [triggeredBy], references: [id])
+}
